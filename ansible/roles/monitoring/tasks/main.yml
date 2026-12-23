@@ -1,0 +1,93 @@
+---
+- name: Install Docker and the Compose plugin from Ubuntu
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2]
+    state: present
+    update_cache: true
+
+- name: Start Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Create monitoring directories
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - prometheus/rules
+    - alertmanager
+    - blackbox
+    - pve-exporter
+    - grafana/provisioning/datasources
+    - grafana/provisioning/dashboards
+    - grafana/dashboards
+
+- name: Read the Proxmox exporter token from the lab host
+  ansible.builtin.set_fact:
+    monitoring_pve_token: "{{ lookup('ansible.builtin.file', artifacts_dir ~ '/pve-exporter-token') }}"
+  no_log: true
+
+- name: Create a Grafana admin password once (saved to artifacts/ on the lab host)
+  ansible.builtin.shell: |
+    set -o pipefail
+    openssl rand -base64 18 | tr -d '/+=' > {{ artifacts_dir }}/grafana-admin-password
+    chmod 600 {{ artifacts_dir }}/grafana-admin-password
+  args:
+    executable: /bin/bash
+    creates: "{{ artifacts_dir }}/grafana-admin-password"
+  delegate_to: localhost
+  become: false
+
+- name: Install the Grafana admin password
+  ansible.builtin.copy:
+    dest: "{{ monitoring_dir }}/grafana/admin_password"
+    content: "{{ lookup('ansible.builtin.file', artifacts_dir ~ '/grafana-admin-password') }}"
+    mode: "0644"
+  no_log: true
+  notify: Restart monitoring
+
+- name: Render templated configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ monitoring_dir }}/{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop:
+    - { src: docker-compose.yml.j2, dest: docker-compose.yml }
+    - { src: prometheus.yml.j2, dest: prometheus/prometheus.yml }
+    - { src: pve.yml.j2, dest: pve-exporter/pve.yml, mode: "0640" }
+  notify: Restart monitoring
+
+- name: Copy static configuration, rules and dashboards
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ monitoring_dir }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: blackbox.yml, dest: blackbox/blackbox.yml }
+    - { src: alertmanager.yml, dest: alertmanager/alertmanager.yml }
+    - { src: rules/, dest: prometheus/rules/ }
+    - { src: grafana/provisioning/, dest: grafana/provisioning/ }
+    - { src: grafana/dashboards/, dest: grafana/dashboards/ }
+  notify: Restart monitoring
+
+- name: Start the monitoring stack
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: "{{ monitoring_dir }}"
+  register: monitoring_up
+  changed_when: "'Started' in monitoring_up.stderr or 'Created' in monitoring_up.stderr"
+
+- name: Wait for Prometheus and Grafana
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    status_code: 200
+  loop:
+    - http://localhost:9090/-/ready
+    - http://localhost:3000/api/health
+  register: monitoring_ready
+  retries: 20
+  delay: 6
+  until: monitoring_ready.status == 200

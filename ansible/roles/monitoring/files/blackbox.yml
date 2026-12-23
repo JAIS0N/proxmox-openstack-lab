@@ -1,0 +1,9 @@
+modules:
+  http_2xx_insecure:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 300, 301, 302, 401]
+      tls_config:
+        insecure_skip_verify: true

@@ -1,0 +1,10 @@
+---
+monitoring_dir: /opt/monitoring
+# Pin image tags; bump deliberately and re-run the playbook.
+monitoring_images:
+  prometheus: prom/prometheus:v2.55.1
+  alertmanager: prom/alertmanager:v0.27.0
+  grafana: grafana/grafana:11.3.0
+  blackbox: prom/blackbox-exporter:v0.25.0
+  pve_exporter: prompve/prometheus-pve-exporter:latest  # pin to a release tag after first pull
+monitoring_retention: 15d

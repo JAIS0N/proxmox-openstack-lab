@@ -1,0 +1,15 @@
+# Alerts are visible in the Alertmanager UI (port 9093) and in Grafana.
+# To get notified, add a receiver, for example:
+#   - name: slack
+#     slack_configs:
+#       - api_url: https://hooks.slack.com/services/...
+#         channel: "#lab-alerts"
+route:
+  receiver: default
+  group_by: [alertname, instance]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default

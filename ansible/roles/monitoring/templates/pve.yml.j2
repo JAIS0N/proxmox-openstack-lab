@@ -1,0 +1,6 @@
+# Managed by Ansible (monitoring). Read-only PVEAuditor token.
+default:
+  user: {{ monitoring_pve_token.split('!')[0] }}
+  token_name: {{ monitoring_pve_token.split('!')[1].split('=')[0] }}
+  token_value: {{ monitoring_pve_token.split('=', 1)[1] }}
+  verify_ssl: false

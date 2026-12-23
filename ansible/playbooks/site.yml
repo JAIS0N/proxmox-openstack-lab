@@ -1,0 +1,11 @@
+---
+# Full build except Terraform (run "make vms" between api-access and openstack,
+# or use "make all", which does it in the right order).
+- name: Lab host
+  ansible.builtin.import_playbook: 00-host.yml
+- name: Proxmox cluster
+  ansible.builtin.import_playbook: 10-proxmox.yml
+- name: Ceph
+  ansible.builtin.import_playbook: 20-ceph.yml
+- name: API access
+  ansible.builtin.import_playbook: 30-api-access.yml

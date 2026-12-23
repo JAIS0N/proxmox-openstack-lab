@@ -1,0 +1,3 @@
+---
+pve_ceph_pool_size: 3
+pve_ceph_pool_min_size: 2

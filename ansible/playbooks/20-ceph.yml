@@ -1,0 +1,5 @@
+---
+- name: Deploy hyper-converged Ceph across the three Proxmox nodes
+  hosts: pve
+  roles:
+    - pve_ceph

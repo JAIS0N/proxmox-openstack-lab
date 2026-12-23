@@ -1,0 +1,190 @@
+---
+- name: Check that the CPU exposes hardware virtualization
+  ansible.builtin.command: grep -Ec '(vmx|svm)' /proc/cpuinfo
+  register: lab_host_virt_flags
+  changed_when: false
+  failed_when: lab_host_virt_flags.stdout | int == 0
+
+- name: Check that nested virtualization is enabled
+  ansible.builtin.shell: |
+    set -o pipefail
+    cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || cat /sys/module/kvm_amd/parameters/nested
+  args:
+    executable: /bin/bash
+  register: lab_host_nested
+  changed_when: false
+  failed_when: lab_host_nested.stdout | trim not in ['Y', '1']
+
+- name: Check that the host has enough memory for the lab
+  ansible.builtin.assert:
+    that: ansible_facts.memtotal_mb >= lab_host_min_memory_mb
+    fail_msg: >-
+      This host has {{ ansible_facts.memtotal_mb }} MB of RAM; the lab needs about
+      {{ lab_host_min_memory_mb }} MB. Use a 64 GB machine or the cloud host in infra/gcp-host.
+
+- name: Install KVM, libvirt and cloud-init tooling
+  ansible.builtin.apt:
+    name:
+      - qemu-system-x86
+      - qemu-utils
+      - libvirt-daemon-system
+      - libvirt-clients
+      - virtinst
+      - cloud-image-utils
+      - genisoimage
+    state: present
+    update_cache: true
+
+- name: Start libvirtd
+  ansible.builtin.service:
+    name: libvirtd
+    state: started
+    enabled: true
+
+- name: Create the lab SSH key
+  ansible.builtin.command: ssh-keygen -t ed25519 -N "" -C lab -f {{ lab_ssh_key }}
+  args:
+    creates: "{{ lab_ssh_key }}"
+  become: false
+
+- name: Read the lab public key
+  ansible.builtin.slurp:
+    src: "{{ lab_ssh_key }}.pub"
+  register: lab_host_pubkey_raw
+
+- name: Remember the lab public key
+  ansible.builtin.set_fact:
+    lab_pubkey: "{{ lab_host_pubkey_raw.content | b64decode | trim }}"
+
+- name: Create the image directory
+  ansible.builtin.file:
+    path: "{{ lab_host_images_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Render libvirt network definitions
+  ansible.builtin.template:
+    src: network.xml.j2
+    dest: "{{ lab_host_images_dir }}/{{ item.name }}.xml"
+    mode: "0644"
+  loop: "{{ lab_host_networks }}"
+
+- name: Check which libvirt networks exist
+  ansible.builtin.command: virsh net-info {{ item.name }}
+  loop: "{{ lab_host_networks }}"
+  register: lab_host_net_info
+  changed_when: false
+  failed_when: false
+
+- name: Define missing libvirt networks
+  ansible.builtin.command: virsh net-define {{ lab_host_images_dir }}/{{ item.item.name }}.xml
+  loop: "{{ lab_host_net_info.results }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Start libvirt networks and enable autostart
+  ansible.builtin.shell: |
+    set -o pipefail
+    virsh net-autostart {{ item.name }}
+    if ! virsh net-info {{ item.name }} | grep -q 'Active:.*yes'; then
+      virsh net-start {{ item.name }}
+      echo started
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ lab_host_networks }}"
+  register: lab_host_net_start
+  changed_when: "'started' in lab_host_net_start.stdout"
+
+- name: Download the Debian 13 cloud image
+  ansible.builtin.get_url:
+    url: "{{ lab_host_debian_image_url }}"
+    dest: "{{ lab_host_debian_image }}"
+    mode: "0644"
+
+- name: Create OS disks as copy-on-write overlays of the Debian image
+  ansible.builtin.command: >-
+    qemu-img create -f qcow2 -F qcow2 -b {{ lab_host_debian_image }}
+    {{ lab_host_images_dir }}/{{ item }}-os.qcow2 {{ lab_host_os_disk_gb }}G
+  args:
+    creates: "{{ lab_host_images_dir }}/{{ item }}-os.qcow2"
+  loop: "{{ groups['pve'] }}"
+
+- name: Create empty Ceph OSD disks
+  ansible.builtin.command: >-
+    qemu-img create -f qcow2 {{ lab_host_images_dir }}/{{ item }}-osd.qcow2 {{ lab_host_osd_disk_gb }}G
+  args:
+    creates: "{{ lab_host_images_dir }}/{{ item }}-osd.qcow2"
+  loop: "{{ groups['pve'] }}"
+
+- name: Create per-node cloud-init directories
+  ansible.builtin.file:
+    path: "{{ lab_host_images_dir }}/{{ item }}-seed"
+    state: directory
+    mode: "0755"
+  loop: "{{ groups['pve'] }}"
+
+- name: Render cloud-init user-data
+  ansible.builtin.template:
+    src: user-data.j2
+    dest: "{{ lab_host_images_dir }}/{{ item }}-seed/user-data"
+    mode: "0644"
+  loop: "{{ groups['pve'] }}"
+
+- name: Render cloud-init meta-data
+  ansible.builtin.template:
+    src: meta-data.j2
+    dest: "{{ lab_host_images_dir }}/{{ item }}-seed/meta-data"
+    mode: "0644"
+  loop: "{{ groups['pve'] }}"
+
+- name: Render cloud-init network-config
+  ansible.builtin.template:
+    src: network-config.j2
+    dest: "{{ lab_host_images_dir }}/{{ item }}-seed/network-config"
+    mode: "0644"
+  loop: "{{ groups['pve'] }}"
+
+- name: Build cloud-init seed ISOs
+  ansible.builtin.command: >-
+    cloud-localds --network-config={{ lab_host_images_dir }}/{{ item }}-seed/network-config
+    {{ lab_host_images_dir }}/{{ item }}-seed.iso
+    {{ lab_host_images_dir }}/{{ item }}-seed/user-data
+    {{ lab_host_images_dir }}/{{ item }}-seed/meta-data
+  args:
+    creates: "{{ lab_host_images_dir }}/{{ item }}-seed.iso"
+  loop: "{{ groups['pve'] }}"
+
+- name: Check which Proxmox VMs already exist
+  ansible.builtin.command: virsh dominfo {{ item }}
+  loop: "{{ groups['pve'] }}"
+  register: lab_host_dominfo
+  changed_when: false
+  failed_when: false
+
+- name: Create the nested Proxmox VMs
+  ansible.builtin.command: >-
+    virt-install --name {{ item.item }}
+    --memory {{ hostvars[item.item].vm_memory_mb }}
+    --vcpus {{ hostvars[item.item].vm_vcpus }}
+    --cpu host-passthrough
+    --os-variant debian12
+    --import
+    --disk path={{ lab_host_images_dir }}/{{ item.item }}-os.qcow2,format=qcow2,bus=virtio,discard=unmap
+    --disk path={{ lab_host_images_dir }}/{{ item.item }}-osd.qcow2,format=qcow2,bus=virtio,discard=unmap
+    --disk path={{ lab_host_images_dir }}/{{ item.item }}-seed.iso,device=cdrom
+    --network network=lab-mgmt,model=virtio,mac=52:54:00:10:00:1{{ hostvars[item.item].node_index }}
+    --network network=lab-ceph,model=virtio,mac=52:54:00:20:00:1{{ hostvars[item.item].node_index }}
+    --network network=lab-provider,model=virtio,mac=52:54:00:30:00:1{{ hostvars[item.item].node_index }}
+    --graphics none --console pty,target_type=serial
+    --noautoconsole --autostart
+  loop: "{{ lab_host_dominfo.results }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Wait for SSH on every Proxmox node
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].ansible_host }}"
+    port: 22
+    timeout: 600
+  loop: "{{ groups['pve'] }}"

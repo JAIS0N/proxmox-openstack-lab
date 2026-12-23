@@ -1,0 +1,14 @@
+#cloud-config
+hostname: {{ item }}
+fqdn: {{ item }}.{{ lab_domain }}
+manage_etc_hosts: false
+disable_root: false
+ssh_pwauth: false
+users:
+  - name: root
+    lock_passwd: true
+    ssh_authorized_keys:
+      - {{ lab_pubkey }}
+package_update: false
+runcmd:
+  - [systemctl, enable, --now, ssh]

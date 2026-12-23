@@ -1,0 +1,6 @@
+---
+- name: Destroy the nested Proxmox VMs and lab networks (keeps the base image)
+  hosts: lab_host
+  become: true
+  roles:
+    - lab_teardown

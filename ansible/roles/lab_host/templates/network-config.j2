@@ -1,0 +1,11 @@
+version: 2
+ethernets:
+  mgmt:
+    match:
+      macaddress: "52:54:00:10:00:1{{ hostvars[item].node_index }}"
+    addresses: [{{ hostvars[item].ansible_host }}/24]
+    routes:
+      - to: default
+        via: {{ mgmt_gateway }}
+    nameservers:
+      addresses: {{ dns_servers | to_json }}

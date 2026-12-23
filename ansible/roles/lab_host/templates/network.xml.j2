@@ -1,0 +1,10 @@
+<network>
+  <name>{{ item.name }}</name>
+{% if item.forward != 'none' %}
+  <forward mode='{{ item.forward }}'/>
+{% endif %}
+  <bridge name='{{ item.bridge }}' stp='off' delay='0'/>
+{% if item.ip %}
+  <ip address='{{ item.ip }}' netmask='255.255.255.0'/>
+{% endif %}
+</network>

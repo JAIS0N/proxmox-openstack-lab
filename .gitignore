@@ -1,0 +1,13 @@
+artifacts/*
+!artifacts/.gitkeep
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform.lock.hcl
+crash.log
+terraform.tfvars
+lab.auto.tfvars.json
+*.retry
+__pycache__/
+.venv/

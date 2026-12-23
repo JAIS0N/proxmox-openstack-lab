@@ -1,0 +1,53 @@
+---
+# ---------------------------------------------------------------------------
+# Lab-wide settings. Change values here, not in roles.
+# ---------------------------------------------------------------------------
+lab_domain: lab.local
+lab_ssh_key: "{{ lookup('env', 'HOME') }}/.ssh/lab_ed25519"
+artifacts_dir: "{{ playbook_dir }}/../../artifacts"
+
+# Networks created on the lab host with libvirt
+mgmt_network: 10.10.0.0/24      # Proxmox management, VM management, API traffic
+mgmt_gateway: 10.10.0.1
+ceph_network: 10.20.0.0/24      # Ceph public + cluster traffic (isolated)
+provider_network: 10.30.0.0/24  # OpenStack external network (floating IPs)
+provider_gateway: 10.30.0.1
+dns_servers: [1.1.1.1, 8.8.8.8]
+
+# Proxmox VE 9 runs on Debian 13 (trixie)
+debian_release: trixie
+pve_cluster_name: lab-cluster
+ceph_release: squid
+ceph_pool: vm-pool              # also the Proxmox storage ID used by Terraform
+ceph_osd_device: /dev/vdb
+ceph_osd_memory_target_bytes: 2147483648
+
+# VMs that Terraform creates on the Proxmox cluster (rendered to
+# terraform/proxmox-vms/lab.auto.tfvars.json by the 30-api-access playbook)
+lab_vms:
+  kolla:
+    node: pve1
+    vm_id: 201
+    cores: 4
+    memory_mb: 16384
+    disk_gb: 60
+    ip: 10.10.0.50
+    ceph_ip: 10.20.0.50
+    provider_nic: true
+  monitor:
+    node: pve2
+    vm_id: 202
+    cores: 2
+    memory_mb: 4096
+    disk_gb: 20
+    ip: 10.10.0.60
+    ceph_ip: ""
+    provider_nic: false
+
+# OpenStack (Kolla-Ansible all-in-one on the "kolla" VM)
+openstack_release: "2026.1"
+kolla_ansible_ref: stable/2026.1
+nova_virt_type: qemu            # "kvm" only if nested KVM works three levels deep
+openstack_use_pve_ceph: false   # true = Glance and Cinder store data in the Proxmox Ceph cluster
+floating_ip_start: 10.30.0.100
+floating_ip_end: 10.30.0.200

@@ -1,0 +1,30 @@
+---
+- name: Stop the nested Proxmox VMs
+  ansible.builtin.command: virsh destroy {{ item }}
+  loop: "{{ groups['pve'] }}"
+  register: lab_teardown_destroy
+  changed_when: lab_teardown_destroy.rc == 0
+  failed_when: false
+
+- name: Undefine the nested Proxmox VMs
+  ansible.builtin.command: virsh undefine {{ item }}
+  loop: "{{ groups['pve'] }}"
+  register: lab_teardown_undefine
+  changed_when: lab_teardown_undefine.rc == 0
+  failed_when: false
+
+- name: Remove libvirt networks
+  ansible.builtin.shell: |
+    virsh net-destroy {{ item }} || true
+    virsh net-undefine {{ item }} || true
+  args:
+    executable: /bin/bash
+  loop: [lab-mgmt, lab-ceph, lab-provider]
+  changed_when: true
+
+- name: Delete lab disks and seeds (keeps the downloaded base image)
+  ansible.builtin.shell: |
+    rm -rf {{ lab_host_images_dir | default('/var/lib/libvirt/images/lab') }}/pve*
+  args:
+    executable: /bin/bash
+  changed_when: true

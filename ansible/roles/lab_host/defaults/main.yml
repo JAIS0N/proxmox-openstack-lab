@@ -1,0 +1,20 @@
+---
+lab_host_images_dir: /var/lib/libvirt/images/lab
+lab_host_debian_image_url: "https://cloud.debian.org/images/cloud/{{ debian_release }}/latest/debian-13-generic-amd64.qcow2"
+lab_host_debian_image: "{{ lab_host_images_dir }}/debian-13-generic-amd64.qcow2"
+lab_host_os_disk_gb: 64
+lab_host_osd_disk_gb: 120
+lab_host_min_memory_mb: 57344
+lab_host_networks:
+  - name: lab-mgmt
+    bridge: virbr-mgmt
+    forward: nat
+    ip: 10.10.0.1
+  - name: lab-ceph
+    bridge: virbr-ceph
+    forward: none
+    ip: ""
+  - name: lab-provider
+    bridge: virbr-prov
+    forward: nat
+    ip: 10.30.0.1

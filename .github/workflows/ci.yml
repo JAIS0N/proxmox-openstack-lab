@@ -1,0 +1,56 @@
+name: CI
+
+"on":
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install linters
+        run: pip install ansible-core ansible-lint yamllint shellcheck-py
+
+      - name: yamllint
+        run: yamllint .
+
+      - name: ansible-lint
+        run: ansible-lint
+
+      - name: Ansible syntax check
+        run: |
+          for p in ansible/playbooks/*.yml; do
+            ansible-playbook -i inventory/hosts.yml --syntax-check "$p"
+          done
+
+      - name: Render every template from the inventory and validate the output
+        run: ansible-playbook -i inventory/hosts.yml tests/render-templates.yml
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive
+
+      - name: terraform validate
+        run: |
+          for d in terraform/proxmox-vms infra/gcp-host; do
+            terraform -chdir="$d" init -backend=false -input=false
+            terraform -chdir="$d" validate
+          done
+
+      - name: promtool check rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/ansible/roles/monitoring/files/rules:/rules:ro" \
+            prom/prometheus:v2.55.1 check rules /rules/lab-alerts.yml
+
+      - name: Dashboard JSON is valid
+        run: python3 -m json.tool ansible/roles/monitoring/files/grafana/dashboards/lab-overview.json > /dev/null

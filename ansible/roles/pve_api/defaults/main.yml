@@ -1,0 +1,32 @@
+---
+pve_api_tf_user: terraform@pve
+pve_api_tf_role: TerraformProv
+pve_api_tf_token: tf
+# Privileges for the bpg/proxmox provider on Proxmox VE 9.
+# (VM.Monitor was removed in PVE 9; on PVE 8 replace VM.GuestAgent.Audit with VM.Monitor.)
+pve_api_tf_privs:
+  - Datastore.Allocate
+  - Datastore.AllocateSpace
+  - Datastore.AllocateTemplate
+  - Datastore.Audit
+  - Pool.Allocate
+  - SDN.Use
+  - Sys.Audit
+  - Sys.Console
+  - Sys.Modify
+  - VM.Allocate
+  - VM.Audit
+  - VM.Clone
+  - VM.Config.CDROM
+  - VM.Config.Cloudinit
+  - VM.Config.CPU
+  - VM.Config.Disk
+  - VM.Config.HWType
+  - VM.Config.Memory
+  - VM.Config.Network
+  - VM.Config.Options
+  - VM.GuestAgent.Audit
+  - VM.Migrate
+  - VM.PowerMgmt
+pve_api_exporter_user: prometheus@pve
+pve_api_exporter_token: exporter

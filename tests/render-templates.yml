@@ -1,0 +1,113 @@
+---
+# Renders every Jinja template with the real inventory and dummy secrets,
+# then validates the output. Runs in CI; needs no lab hardware.
+- name: Render and validate templates offline
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    out: "{{ playbook_dir }}/../artifacts/rendered"
+    roles_dir: "{{ playbook_dir }}/../ansible/roles"
+    lab_pubkey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyOnly lab
+    pve_api_tf_secret_full: terraform@pve!tf=00000000-0000-0000-0000-000000000000
+    monitoring_pve_token: prometheus@pve!exporter=00000000-0000-0000-0000-000000000000
+    monitoring_images:
+      prometheus: prom/prometheus:v2.55.1
+      alertmanager: prom/alertmanager:v0.27.0
+      grafana: grafana/grafana:11.3.0
+      blackbox: prom/blackbox-exporter:v0.25.0
+      pve_exporter: prompve/prometheus-pve-exporter:latest
+    monitoring_retention: 15d
+    kolla_aio_mgmt_if: ens18
+    kolla_aio_provider_if: ens20
+    pve_install_keyring_path: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    openstack_init_cirros_url: https://example.invalid/cirros.img
+    openstack_init_tenant_cidr: 192.168.100.0/24
+  tasks:
+    - name: Create output directory
+      ansible.builtin.file:
+        path: "{{ out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Render node-level templates for pve1
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/{{ item.src }}"
+        dest: "{{ out }}/{{ item.dest }}"
+        mode: "0644"
+      vars:
+        ansible_host: "{{ hostvars['pve1'].ansible_host }}"
+        ceph_ip: "{{ hostvars['pve1'].ceph_ip }}"
+        pve_mgmt_if: enp1s0
+        pve_ceph_if: enp2s0
+        pve_provider_if: enp3s0
+      loop:
+        - { src: pve_install/templates/hosts.j2, dest: hosts }
+        - { src: pve_install/templates/pve-install-repo.sources.j2, dest: pve-install-repo.sources }
+        - { src: pve_network/templates/interfaces.j2, dest: interfaces }
+
+    - name: Render cloud-init user-data for every Proxmox node
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/lab_host/templates/user-data.j2"
+        dest: "{{ out }}/{{ item }}-user-data"
+        mode: "0644"
+      loop: "{{ groups['pve'] }}"
+
+    - name: Render cloud-init meta-data for every Proxmox node
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/lab_host/templates/meta-data.j2"
+        dest: "{{ out }}/{{ item }}-meta-data"
+        mode: "0644"
+      loop: "{{ groups['pve'] }}"
+
+    - name: Render cloud-init network-config for every Proxmox node
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/lab_host/templates/network-config.j2"
+        dest: "{{ out }}/{{ item }}-network-config"
+        mode: "0644"
+      loop: "{{ groups['pve'] }}"
+
+    - name: Render Kolla and OpenStack templates
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/{{ item.src }}"
+        dest: "{{ out }}/{{ item.dest }}"
+        mode: "0644"
+      vars:
+        ansible_host: "{{ hostvars['kolla'].ansible_host }}"
+      loop:
+        - { src: kolla_aio/templates/globals.yml.j2, dest: globals.yml }
+        - { src: kolla_aio/templates/60-lab-nics.yaml.j2, dest: 60-lab-nics.yaml }
+        - { src: openstack_init/templates/lab-init.sh.j2, dest: lab-init.sh }
+
+    - name: Render Terraform variables and monitoring config
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/{{ item.src }}"
+        dest: "{{ out }}/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - { src: pve_api/templates/lab.auto.tfvars.json.j2, dest: lab.auto.tfvars.json }
+        - { src: monitoring/templates/prometheus.yml.j2, dest: prometheus.yml }
+        - { src: monitoring/templates/docker-compose.yml.j2, dest: docker-compose.yml }
+        - { src: monitoring/templates/pve.yml.j2, dest: pve.yml }
+
+    - name: Check that YAML outputs parse
+      ansible.builtin.set_fact:
+        parsed: "{{ lookup('ansible.builtin.file', out ~ '/' ~ item) | from_yaml }}"
+      loop:
+        - globals.yml
+        - 60-lab-nics.yaml
+        - prometheus.yml
+        - docker-compose.yml
+        - pve.yml
+        - pve1-network-config
+        - pve1-user-data
+
+    - name: Check that Terraform variables are complete JSON
+      ansible.builtin.assert:
+        that:
+          - tfvars.pve_endpoint == 'https://10.10.0.11:8006/'
+          - tfvars.pve_nodes | length == 3
+          - tfvars.vms.kolla.provider_nic
+          - tfvars.vms.kolla.ceph_ip != ''
+      vars:
+        tfvars: "{{ lookup('ansible.builtin.file', out ~ '/lab.auto.tfvars.json') | from_json }}"

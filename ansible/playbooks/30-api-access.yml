@@ -1,0 +1,5 @@
+---
+- name: Create least-privilege API tokens and render Terraform variables
+  hosts: pve[0]
+  roles:
+    - pve_api

@@ -1,0 +1,10 @@
+---
+profile: production
+exclude_paths:
+  - .github/
+  - artifacts/
+  - terraform/
+  - infra/
+  - ansible/roles/monitoring/files/grafana/dashboards/
+skip_list:
+  - var-naming[no-role-prefix]

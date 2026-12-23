@@ -1,0 +1,39 @@
+---
+# NIC names depend on PCI layout, so find them by the MAC addresses the
+# lab_host role assigned (52:54:00:{10,20,30}:00:1N).
+- name: Map MAC addresses to physical interface names
+  ansible.builtin.set_fact:
+    pve_network_if_by_mac: >-
+      {{ pve_network_if_by_mac | default({}) | combine({
+           (ansible_facts[item | replace('-', '_')].macaddress | default('none')): item }) }}
+  loop: "{{ ansible_facts.interfaces }}"
+  when: item is not match('^(lo|vmbr|tap|fw|veth|bond)')
+
+- name: Pick the management, Ceph and provider interfaces
+  ansible.builtin.set_fact:
+    pve_mgmt_if: "{{ pve_network_if_by_mac['52:54:00:10:00:1' ~ node_index] }}"
+    pve_ceph_if: "{{ pve_network_if_by_mac['52:54:00:20:00:1' ~ node_index] }}"
+    pve_provider_if: "{{ pve_network_if_by_mac['52:54:00:30:00:1' ~ node_index] }}"
+
+- name: Remove the cloud-init network file
+  ansible.builtin.file:
+    path: /etc/network/interfaces.d/50-cloud-init
+    state: absent
+
+- name: Write the Proxmox bridge configuration
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: /etc/network/interfaces
+    mode: "0644"
+    backup: true
+  notify:
+    - Reload network
+    - Wait for the node to come back on the bridge
+
+- name: Apply network changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that the Ceph network answers from every node
+  ansible.builtin.command: ping -c 2 -W 2 {{ hostvars[item].ceph_ip }}
+  loop: "{{ groups['pve'] }}"
+  changed_when: false

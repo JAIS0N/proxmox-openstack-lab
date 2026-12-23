@@ -1,0 +1,101 @@
+---
+# Follows the official "Install Proxmox VE on Debian 13 Trixie" procedure.
+- name: Write /etc/hosts so the hostname resolves to the management IP
+  ansible.builtin.template:
+    src: hosts.j2
+    dest: /etc/hosts
+    mode: "0644"
+
+- name: Check that the hostname resolves to the management IP
+  ansible.builtin.command: hostname --ip-address
+  register: pve_install_hostname_ip
+  changed_when: false
+  failed_when: ansible_host not in pve_install_hostname_ip.stdout
+
+- name: Download the Proxmox archive keyring (checksum verified)
+  ansible.builtin.get_url:
+    url: "{{ pve_install_keyring_url }}"
+    dest: "{{ pve_install_keyring_path }}"
+    checksum: "sha256:{{ pve_install_keyring_sha256 }}"
+    mode: "0644"
+
+- name: Add the Proxmox VE no-subscription repository
+  ansible.builtin.template:
+    src: pve-install-repo.sources.j2
+    dest: /etc/apt/sources.list.d/pve-install-repo.sources
+    mode: "0644"
+
+- name: Upgrade Debian packages
+  ansible.builtin.apt:
+    update_cache: true
+    upgrade: dist
+
+- name: Install the Proxmox kernel
+  ansible.builtin.apt:
+    name: proxmox-default-kernel
+    state: present
+
+- name: Reboot into the Proxmox kernel
+  ansible.builtin.reboot:
+    reboot_timeout: 900
+  when: "'-pve' not in ansible_facts.kernel"
+
+- name: Preseed postfix as local-only mail
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.q }}"
+    value: "{{ item.v }}"
+    vtype: "{{ item.t }}"
+  loop:
+    - { q: postfix/main_mailer_type, v: Local only, t: select }
+    - { q: postfix/mailname, v: "{{ inventory_hostname }}.{{ lab_domain }}", t: string }
+
+- name: Install Proxmox VE
+  ansible.builtin.apt:
+    name: [proxmox-ve, postfix, open-iscsi, chrony]
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Find leftover Debian kernels
+  ansible.builtin.shell: |
+    set -o pipefail
+    dpkg-query -W -f='${Package}\n' 'linux-image-amd64' 'linux-image-6.12*' 2>/dev/null | grep -v pve || true
+  args:
+    executable: /bin/bash
+  register: pve_install_debian_kernels
+  changed_when: false
+
+- name: Remove the Debian kernel and os-prober
+  ansible.builtin.apt:
+    name: "{{ pve_install_debian_kernels.stdout_lines + ['os-prober'] }}"
+    state: absent
+  notify: Update GRUB
+
+- name: Disable enterprise repositories (they need a subscription)
+  ansible.builtin.shell: |
+    set -o pipefail
+    changed=0
+    for f in /etc/apt/sources.list.d/*.sources; do
+      [ -e "$f" ] || continue
+      if grep -q 'enterprise.proxmox.com' "$f" && ! grep -q '^Enabled: no' "$f"; then
+        sed -i '/^Enabled:/d' "$f"; echo 'Enabled: no' >> "$f"; changed=1
+      fi
+    done
+    for f in /etc/apt/sources.list.d/*.list; do
+      [ -e "$f" ] || continue
+      if grep -q '^deb .*enterprise.proxmox.com' "$f"; then
+        sed -i 's/^deb /# deb /' "$f"; changed=1
+      fi
+    done
+    [ "$changed" = 1 ] && echo changed || true
+  args:
+    executable: /bin/bash
+  register: pve_install_enterprise
+  changed_when: "'changed' in pve_install_enterprise.stdout"
+
+- name: Stop cloud-init from managing networking (Proxmox owns it now)
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+    content: "network: {config: disabled}\n"
+    mode: "0644"

@@ -1,0 +1,5 @@
+---
+pve_install_keyring_url: "https://enterprise.proxmox.com/debian/proxmox-archive-keyring-{{ debian_release }}.gpg"
+# SHA-256 of the trixie archive key published on the Proxmox wiki; update it if Proxmox rotates the key.
+pve_install_keyring_sha256: 136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45
+pve_install_keyring_path: /usr/share/keyrings/proxmox-archive-keyring.gpg

@@ -1,0 +1,33 @@
+# Managed by Ansible (pve_network)
+auto lo
+iface lo inet loopback
+
+# Management: Proxmox API/UI, cluster (corosync) and VM management traffic
+iface {{ pve_mgmt_if }} inet manual
+
+auto vmbr0
+iface vmbr0 inet static
+    address {{ ansible_host }}/24
+    gateway {{ mgmt_gateway }}
+    bridge-ports {{ pve_mgmt_if }}
+    bridge-stp off
+    bridge-fd 0
+
+# Ceph public and cluster network. A bridge so VMs (the OpenStack node) can reach Ceph.
+iface {{ pve_ceph_if }} inet manual
+
+auto vmbr2
+iface vmbr2 inet static
+    address {{ ceph_ip }}/24
+    bridge-ports {{ pve_ceph_if }}
+    bridge-stp off
+    bridge-fd 0
+
+# OpenStack provider (external) network. No IP on the hypervisor.
+iface {{ pve_provider_if }} inet manual
+
+auto vmbr1
+iface vmbr1 inet manual
+    bridge-ports {{ pve_provider_if }}
+    bridge-stp off
+    bridge-fd 0

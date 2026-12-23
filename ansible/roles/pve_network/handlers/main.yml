@@ -1,0 +1,25 @@
+---
+# Debian cloud images may configure the NIC through netplan/systemd-networkd
+# (or through ifupdown). Proxmox uses ifupdown2, so hand the NIC over in one
+# step that runs detached, then reconnect.
+- name: Reload network
+  ansible.builtin.shell: |
+    set -o pipefail
+    rm -f /etc/netplan/50-cloud-init.yaml
+    if systemctl is-enabled systemd-networkd.service >/dev/null 2>&1; then
+      systemctl disable systemd-networkd.service systemd-networkd.socket
+      systemctl stop systemd-networkd.socket systemd-networkd.service
+    fi
+    ip addr flush dev {{ pve_mgmt_if }}
+    systemctl enable networking
+    ifreload -a || systemctl restart networking
+  args:
+    executable: /bin/bash
+  async: 90
+  poll: 0
+  changed_when: true
+
+- name: Wait for the node to come back on the bridge
+  ansible.builtin.wait_for_connection:
+    delay: 10
+    timeout: 180

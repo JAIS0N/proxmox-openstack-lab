@@ -1,0 +1,12 @@
+---
+- name: Install Proxmox VE 9 on Debian 13 and configure bridges
+  hosts: pve
+  roles:
+    - pve_install
+    - pve_network
+    - node_exporter
+
+- name: Form the three-node Proxmox cluster
+  hosts: pve
+  roles:
+    - pve_cluster

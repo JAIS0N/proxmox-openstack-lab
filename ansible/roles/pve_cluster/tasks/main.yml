@@ -1,0 +1,54 @@
+---
+- name: Create a root SSH key on each node
+  ansible.builtin.command: ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_ed25519
+  args:
+    creates: /root/.ssh/id_ed25519
+
+- name: Read each node's public key
+  ansible.builtin.slurp:
+    src: /root/.ssh/id_ed25519.pub
+  register: pve_cluster_pubkey
+
+- name: Trust every node's key on every node
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    line: "{{ hostvars[item].pve_cluster_pubkey.content | b64decode | trim }}"
+    create: true
+    mode: "0600"
+  loop: "{{ groups['pve'] }}"
+
+- name: Record node host keys in known_hosts
+  ansible.builtin.shell: |
+    set -o pipefail
+    for ip in {{ groups['pve'] | map('extract', hostvars, 'ansible_host') | join(' ') }}; do
+      ssh-keygen -F "$ip" >/dev/null || ssh-keyscan -t ed25519 "$ip" >> /root/.ssh/known_hosts
+    done
+  args:
+    executable: /bin/bash
+  register: pve_cluster_keyscan
+  changed_when: pve_cluster_keyscan.stdout | length > 0
+
+- name: Create the cluster on the first node
+  ansible.builtin.command: pvecm create {{ pve_cluster_name }} --link0 {{ ansible_host }}
+  args:
+    creates: /etc/pve/corosync.conf
+  when: inventory_hostname == groups['pve'][0]
+
+- name: Join the remaining nodes one at a time
+  ansible.builtin.command: >-
+    pvecm add {{ hostvars[groups['pve'][0]].ansible_host }}
+    --link0 {{ ansible_host }} --use_ssh
+  args:
+    creates: /etc/pve/corosync.conf
+  when: inventory_hostname != groups['pve'][0]
+  throttle: 1
+
+- name: Wait until the cluster is quorate with all nodes
+  ansible.builtin.command: pvecm status
+  register: pve_cluster_status
+  changed_when: false
+  retries: 20
+  delay: 6
+  until:
+    - pve_cluster_status.stdout is search('Quorate:\\s+Yes')
+    - pve_cluster_status.stdout is search('Nodes:\\s+' ~ groups['pve'] | length)

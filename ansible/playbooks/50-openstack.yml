@@ -1,0 +1,24 @@
+---
+- name: Wait for the Terraform-created VMs
+  hosts: openstack:observability
+  gather_facts: false
+  tasks:
+    - name: Wait until cloud-init has finished
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      timeout: 900
+
+- name: Optionally back Glance and Cinder with the Proxmox Ceph cluster
+  hosts: openstack
+  tasks:
+    - name: Prepare external Ceph for Kolla
+      ansible.builtin.include_role:
+        name: pve_ceph_openstack
+      when: openstack_use_pve_ceph | bool
+
+- name: Deploy OpenStack all-in-one with Kolla-Ansible
+  hosts: openstack
+  roles:
+    - node_exporter
+    - kolla_aio
+    - openstack_init

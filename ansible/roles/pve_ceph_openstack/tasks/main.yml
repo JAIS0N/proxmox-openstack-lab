@@ -1,0 +1,63 @@
+---
+# Optional (openstack_use_pve_ceph: true). Creates the Glance and Cinder pools
+# and Ceph client keys on the Proxmox cluster, then hands Kolla the files it
+# expects under /etc/kolla/config. Check the Kolla-Ansible "External Ceph"
+# guide for your release if a file name changes.
+- name: Create pools for Glance and Cinder
+  ansible.builtin.shell: |
+    set -o pipefail
+    for pool in images volumes; do
+      if ! ceph osd pool ls | grep -qx "$pool"; then
+        pveceph pool create "$pool" --size 3 --min_size 2 --pg_autoscale_mode on
+        echo "created $pool"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: pve_ceph_openstack_pools
+  changed_when: "'created' in pve_ceph_openstack_pools.stdout"
+  delegate_to: "{{ groups['pve'][0] }}"
+
+- name: Create Ceph client keys scoped to those pools
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - >-
+      ceph auth get-or-create client.glance mon 'profile rbd'
+      osd 'profile rbd pool=images' mgr 'profile rbd pool=images'
+    - >-
+      ceph auth get-or-create client.cinder mon 'profile rbd'
+      osd 'profile rbd pool=volumes, profile rbd-read-only pool=images' mgr 'profile rbd pool=volumes'
+  changed_when: false
+  delegate_to: "{{ groups['pve'][0] }}"
+
+- name: Read the minimal ceph.conf and keyrings from Proxmox
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - ceph config generate-minimal-conf
+    - ceph auth get client.glance
+    - ceph auth get client.cinder
+  register: pve_ceph_openstack_files
+  changed_when: false
+  no_log: true
+  delegate_to: "{{ groups['pve'][0] }}"
+
+- name: Create Kolla service config directories
+  ansible.builtin.file:
+    path: "/etc/kolla/config/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [glance, cinder, cinder/cinder-volume, nova]
+
+- name: Install ceph.conf and keyrings where Kolla expects them
+  ansible.builtin.copy:
+    dest: "/etc/kolla/config/{{ item.dest }}"
+    content: "{{ pve_ceph_openstack_files.results[item.idx].stdout }}\n"
+    mode: "0640"
+  loop:
+    - { dest: glance/ceph.conf, idx: 0 }
+    - { dest: cinder/ceph.conf, idx: 0 }
+    - { dest: nova/ceph.conf, idx: 0 }
+    - { dest: glance/ceph.client.glance.keyring, idx: 1 }
+    - { dest: cinder/cinder-volume/ceph.client.cinder.keyring, idx: 2 }
+    - { dest: nova/ceph.client.cinder.keyring, idx: 2 }
+  no_log: true

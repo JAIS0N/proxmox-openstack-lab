@@ -1,0 +1,35 @@
+---
+# Managed by Ansible (kolla_aio). Kolla-Ansible {{ openstack_release }} all-in-one.
+kolla_base_distro: "ubuntu"
+openstack_release: "{{ openstack_release }}"
+
+# All-in-one without HAProxy: the internal VIP is the node's own management IP.
+kolla_internal_vip_address: "{{ ansible_host }}"
+enable_haproxy: "no"
+enable_keepalived: "no"
+
+network_interface: "{{ kolla_aio_mgmt_if }}"
+neutron_external_interface: "{{ kolla_aio_provider_if }}"
+neutron_plugin_agent: "openvswitch"
+
+# Three levels of nesting (host -> Proxmox -> this VM -> instances): qemu is
+# slow but always works. Switch to kvm only if /dev/kvm exists in this VM.
+nova_compute_virt_type: "{{ nova_virt_type }}"
+
+enable_horizon: "yes"
+enable_prometheus: "no"
+enable_cinder_backup: "no"
+{% if openstack_use_pve_ceph %}
+
+# External Ceph: the Proxmox VE Ceph cluster stores Glance images and Cinder volumes.
+enable_cinder: "yes"
+glance_backend_ceph: "yes"
+cinder_backend_ceph: "yes"
+nova_backend_ceph: "no"
+ceph_glance_user: "glance"
+ceph_glance_pool_name: "images"
+ceph_cinder_user: "cinder"
+ceph_cinder_pool_name: "volumes"
+{% else %}
+enable_cinder: "no"
+{% endif %}

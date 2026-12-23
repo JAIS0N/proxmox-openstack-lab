@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Managed by Ansible (openstack_init). Idempotent first-run setup:
+# external network, tenant network, router, image, flavor, key, test VM.
+set -euo pipefail
+export PATH={{ kolla_aio_venv | default('/opt/kolla-venv') }}/bin:$PATH
+export OS_CLOUD=kolla-admin
+os() { openstack "$@"; }
+exists() { openstack "$@" >/dev/null 2>&1; }
+
+exists network show public || os network create public --external --share \
+  --provider-network-type flat --provider-physical-network physnet1
+exists subnet show public-subnet || os subnet create public-subnet --network public \
+  --subnet-range {{ provider_network }} --gateway {{ provider_gateway }} --no-dhcp \
+  --allocation-pool start={{ floating_ip_start }},end={{ floating_ip_end }}
+
+exists network show demo-net || os network create demo-net
+exists subnet show demo-subnet || os subnet create demo-subnet --network demo-net \
+  --subnet-range {{ openstack_init_tenant_cidr }} --dns-nameserver {{ dns_servers[0] }}
+
+if ! exists router show demo-router; then
+  os router create demo-router
+  os router set demo-router --external-gateway public
+  os router add subnet demo-router demo-subnet
+fi
+
+if ! exists image show cirros; then
+  curl -fsSL -o /tmp/cirros.img {{ openstack_init_cirros_url }}
+  os image create cirros --disk-format qcow2 --container-format bare --public --file /tmp/cirros.img
+fi
+
+exists flavor show m1.tiny || os flavor create m1.tiny --vcpus 1 --ram 512 --disk 1
+
+[ -f /root/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_ed25519
+exists keypair show lab-key || os keypair create lab-key --public-key /root/.ssh/id_ed25519.pub
+
+PROJECT_ID=$(os project show admin -f value -c id)
+SG=$(os security group list --project "$PROJECT_ID" -f value -c ID -c Name | awk '$2=="default"{print $1}')
+os security group rule create "$SG" --protocol icmp >/dev/null 2>&1 || true
+os security group rule create "$SG" --protocol tcp --dst-port 22 >/dev/null 2>&1 || true
+
+if ! exists server show demo-vm; then
+  os server create demo-vm --image cirros --flavor m1.tiny --network demo-net \
+    --key-name lab-key --wait
+  FIP=$(os floating ip create public -f value -c floating_ip_address)
+  os server add floating ip demo-vm "$FIP"
+fi
+
+os server list

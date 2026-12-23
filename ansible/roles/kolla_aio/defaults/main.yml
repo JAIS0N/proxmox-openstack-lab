@@ -1,0 +1,7 @@
+---
+kolla_aio_venv: /opt/kolla-venv
+kolla_aio_config_dir: /etc/kolla
+kolla_aio_mgmt_if: ens18
+kolla_aio_ceph_if: ens19
+kolla_aio_provider_if: ens20
+kolla_aio_stages: [bootstrap-servers, prechecks, deploy, post-deploy]

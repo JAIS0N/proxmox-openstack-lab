@@ -1,0 +1,9 @@
+# Managed by Ansible (kolla_aio). The provider NIC must be up with no IP:
+# Neutron attaches it to the OVS external bridge.
+network:
+  version: 2
+  ethernets:
+    {{ kolla_aio_provider_if }}:
+      dhcp4: false
+      dhcp6: false
+      link-local: []

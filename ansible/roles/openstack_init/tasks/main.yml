@@ -1,0 +1,15 @@
+---
+- name: Install the first-run script
+  ansible.builtin.template:
+    src: lab-init.sh.j2
+    dest: /usr/local/sbin/lab-openstack-init
+    mode: "0750"
+
+- name: Create networks, router, image, flavor and a test instance
+  ansible.builtin.command: /usr/local/sbin/lab-openstack-init
+  register: openstack_init_result
+  changed_when: "'demo-vm' in openstack_init_result.stdout"
+
+- name: Show the instance list
+  ansible.builtin.debug:
+    var: openstack_init_result.stdout_lines

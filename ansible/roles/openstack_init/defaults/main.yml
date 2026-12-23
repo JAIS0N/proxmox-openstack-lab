@@ -1,0 +1,3 @@
+---
+openstack_init_cirros_url: https://github.com/cirros-dev/cirros/releases/download/0.6.2/cirros-0.6.2-x86_64-disk.img
+openstack_init_tenant_cidr: 192.168.100.0/24
